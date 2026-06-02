@@ -2,17 +2,19 @@ package t1.llm.api.openai.responses;
 
 import com.openai.client.OpenAIClient;
 import com.openai.client.okhttp.OpenAIOkHttpClient;
+import com.openai.models.ResponsesModel;
 import com.openai.models.responses.EasyInputMessage;
 import com.openai.models.responses.ResponseCreateParams;
 import com.openai.models.responses.ResponseInputItem;
-import com.openai.models.ResponsesModel;
-import commons.exceptions.TaskNotImplementedException;
+import com.openai.models.responses.ResponseOutputItem;
+import com.openai.models.responses.ResponseOutputMessage;
+import com.openai.models.responses.ResponseStreamEvent;
 import commons.model.Message;
 import commons.model.Role;
 import t1.llm.api.openai.BaseOpenAiClient;
 
+import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Collectors;
 
 /**
  * OpenAI Responses API client using the official OpenAI Java SDK.
@@ -23,48 +25,64 @@ import java.util.stream.Collectors;
  */
 public class OpenAiResponsesClient extends BaseOpenAiClient {
 
-    private OpenAIClient client;
+    private final OpenAIClient client;
 
     public OpenAiResponsesClient(String endpoint, String modelName, String apiKey, String systemPrompt) {
         super(endpoint, modelName, apiKey, systemPrompt);
-        //TODO:
-        // - Build an OpenAIClient using OpenAIOkHttpClient.builder(), set apiKey, and call build()
-        // - Assign the result to this.client
+        this.client = OpenAIOkHttpClient.builder()
+                .apiKey(apiKey)
+                .build();
     }
 
     @Override
     public Message response(List<Message> messages) {
-        //TODO:
-        // - Build ResponseCreateParams using buildParams(messages)
-        // - Call client.responses().create(params)
-        // - Find the output item where isMessage() is true; find the content part where isOutputText() is true
-        // - Extract the text string via asOutputText().text()
-        // - Print content to stdout
-        // - Return new Message(Role.ASSISTANT, content)
-        throw new TaskNotImplementedException();
+        var params = buildParams(messages);
+        var response = client.responses().create(params);
+        String content = response.output().stream()
+                .filter(ResponseOutputItem::isMessage)
+                .findFirst()
+                .map(item -> item.asMessage().content().stream()
+                    .filter(ResponseOutputMessage.Content::isOutputText)
+                    .findFirst()
+                    .map(c -> c.asOutputText().text())
+                    .orElseThrow(() -> new IllegalStateException("OpenAI Responses API message output is absent")))
+                .orElseThrow(() -> new IllegalStateException("OpenAI Responses API message output is absent"));
+        System.out.println("Assistant " + content);
+        return new Message(Role.ASSISTANT, content);
     }
 
     @Override
     public Message streamResponse(List<Message> messages) {
-        //TODO:
-        // - Build ResponseCreateParams using buildParams(messages)
-        // - Open a streaming call via client.responses().createStreaming(params) (try-with-resources)
-        // - Filter events where isOutputTextDelta() is true; extract delta text via asOutputTextDelta().delta()
-        // - Print each delta to stdout; accumulate in a StringBuilder
-        // - Print a newline after the stream ends
-        // - Return new Message(Role.ASSISTANT, accumulated content)
-        throw new TaskNotImplementedException();
+        var params = buildParams(messages);
+        var sb = new StringBuilder();
+        try (var stream = client.responses().createStreaming(params)) {
+            stream.stream()
+                    .filter(ResponseStreamEvent::isOutputTextDelta)
+                    .map(event -> event.asOutputTextDelta().delta())
+                    .forEach(delta -> {
+                        System.out.print(delta);
+                        sb.append(delta);
+                    });
+        }
+        System.out.println();
+        return new Message(Role.ASSISTANT, sb.toString());
     }
 
     private ResponseCreateParams buildParams(List<Message> messages) {
-        //TODO:
-        // - For each Message, build a ResponseInputItem via ResponseInputItem.ofEasyInputMessage()
-        //   using EasyInputMessage.builder() with role (EasyInputMessage.Role.of(role.getValue())) and content
-        // - Build ResponseCreateParams with:
-        //   - model: ResponsesModel.ofString(modelName)
-        //   - instructions: systemPrompt
-        //   - inputOfResponse: the list of ResponseInputItems
-        // - Build and return the params
-        throw new TaskNotImplementedException();
+        List<ResponseInputItem> inputItems = new ArrayList<>();
+        for (Message message : messages) {
+            EasyInputMessage inputMessage = EasyInputMessage.builder()
+                    .role(EasyInputMessage.Role.of(message.role().getValue()))
+                    .content(message.content())
+                    .build();
+            ResponseInputItem inputItem = ResponseInputItem.ofEasyInputMessage(inputMessage);
+            inputItems.add(inputItem);
+        }
+
+        return ResponseCreateParams.builder()
+                .model(ResponsesModel.ofString(modelName))
+                .instructions(systemPrompt)
+                .inputOfResponse(inputItems)
+                .build();
     }
 }
